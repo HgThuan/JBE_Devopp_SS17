@@ -27,6 +27,7 @@ output {
   elasticsearch {
     hosts => ["http://elasticsearch:9200"]
     index => "%{[app_name]}-%{+YYYY.MM.dd}"
+    ilm_enabled => false
   }
 }
 ```
@@ -38,6 +39,8 @@ output {
 * **`index => "%{[app_name]}-%{+YYYY.MM.dd}"`:**
   - `%{[app_name]}`: Lấy giá trị từ trường `app_name` bên trong sự kiện JSON do `logback-spring.xml` (`<customFields>`) gửi lên.
   - `%{+YYYY.MM.dd}`: Tự động điền ngày theo trường `@timestamp` của sự kiện để tách index theo ngày (dễ dàng áp dụng chính sách xóa log cũ ILM).
+* **`ilm_enabled => false`:**
+  - Bắt buộc tắt ILM mặc định trên Logstash 7.x khi dùng tên `index` động, giúp Logstash không tự chuyển hướng log về alias `logstash-*` mặc định thay cho `%{[app_name]}-%{+YYYY.MM.dd}`.
 * **Khối `filter` bổ sung an toàn:**
   - Nếu bản ghi thiếu `app_name`, gán giá trị dự phòng `unknown-service` để tránh Elasticsearch tạo ra index tên lỗi `%{[app_name]}-...`.
   - `lowercase => [ "app_name" ]`: Elasticsearch **cấm tuyệt đối** ký tự in hoa trong tên index, nên chuyển toàn bộ sang chữ thường giúp đảm bảo không bị lỗi `InvalidIndexNameException`.

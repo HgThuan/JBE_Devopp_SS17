@@ -36,16 +36,31 @@ jobs:
 
           echo "Waiting for Kibana /api/status to become available..."
           KIBANA_OK=0
+          LAST_OVERALL=""
           for i in $(seq 1 60); do
-            STATUS=$(curl -sf http://localhost:5601/api/status || true)
-            if echo "$STATUS" | grep -q '"level":"available"'; then
+            CHECK=$(curl -sf http://localhost:5601/api/status | python3 -c '
+          import json, sys
+          try:
+              data = json.load(sys.stdin)
+              overall = data.get("status", {}).get("overall", {})
+              ok = overall.get("state") == "green" or overall.get("level") == "available"
+              print(("OK:" if ok else "WAIT:") + json.dumps(overall))
+          except Exception as e:
+              print(f"WAIT:parse_error:{e}")
+          ' 2>/dev/null || echo "WAIT:no_response")
+            LAST_OVERALL="$CHECK"
+            if [[ "$CHECK" == OK:* ]]; then
+              echo "Kibana overall status: ${CHECK#OK:}"
               echo "Kibana is AVAILABLE! Ex01 passed!"
               KIBANA_OK=1
               break
             fi
             sleep 3
           done
-          test "$KIBANA_OK" = "1"
+          if [ "$KIBANA_OK" != "1" ]; then
+            echo "Timed out waiting for Kibana. Last status: $LAST_OVERALL"
+            exit 1
+          fi
 
           echo "Starting Logstash with ex_03/logstash.conf on ex_01 network..."
           docker run -d --name logstash-test \
@@ -59,7 +74,7 @@ jobs:
 
           echo "Waiting for Logstash TCP port 5000..."
           LS_UP=0
-          for i in $(seq 1 45); do
+          for i in $(seq 1 60); do
             if python3 -c 'import socket; s=socket.create_connection(("127.0.0.1", 5000), 2); s.close()' 2>/dev/null; then
               echo "Logstash port 5000 is listening!"
               LS_UP=1
@@ -71,7 +86,7 @@ jobs:
 
           echo "Sending JSON log events for user-service and order-service via TCP 5000..."
           python3 -c '
-          import socket
+          import socket, time
           events = [
               "{\"app_name\":\"user-service\",\"level\":\"INFO\",\"message\":\"User registered successfully\"}\n",
               "{\"app_name\":\"order-service\",\"level\":\"INFO\",\"message\":\"Order created successfully\"}\n"
@@ -79,6 +94,7 @@ jobs:
           with socket.create_connection(("127.0.0.1", 5000), 5) as s:
               for e in events:
                   s.sendall(e.encode("utf-8"))
+              time.sleep(1)
           print("Sent 2 JSON log events to Logstash TCP 5000.")
           '
 
@@ -101,11 +117,17 @@ jobs:
           SEARCH_RES=$(curl -sf "http://localhost:9200/user-service-*/_search")
           echo "$SEARCH_RES"
           echo "$SEARCH_RES" | grep -q "User registered successfully"
+
+          echo "=== Verify structured JSON document in order-service-* ==="
+          ORDER_RES=$(curl -sf "http://localhost:9200/order-service-*/_search")
+          echo "$ORDER_RES"
+          echo "$ORDER_RES" | grep -q "Order created successfully"
           echo "E2E ELK Verification PASSED!"
 
       - name: Print container logs on failure
         if: failure()
         run: |
+          docker compose -f ex_01/docker-compose.yml ps -a || true
           docker compose -f ex_01/docker-compose.yml logs || true
           docker logs logstash-test 2>/dev/null || true
 
