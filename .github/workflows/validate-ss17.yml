@@ -1,0 +1,108 @@
+name: Validate ELK Stack, Logstash Pipelines & Dynamic Index Routing
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate XML, Docker Compose YAML, and Logstash configs
+        run: |
+          python3 -c 'import xml.etree.ElementTree as ET; ET.parse("ex_04/logback-spring.xml"); print("XML VALID: ex_04/logback-spring.xml")'
+          docker compose -f ex_01/docker-compose.yml config > /dev/null
+          echo "YAML VALID: ex_01/docker-compose.yml"
+
+          docker pull docker.elastic.co/logstash/logstash:7.17.0
+          for f in ex_02/logstash.conf ex_03/logstash.conf; do
+            echo "=== Testing $f ==="
+            docker run --rm -e XPACK_MONITORING_ENABLED=false \
+              -v "${{ github.workspace }}/$f:/usr/share/logstash/pipeline/logstash.conf:ro" \
+              docker.elastic.co/logstash/logstash:7.17.0 \
+              logstash -f /usr/share/logstash/pipeline/logstash.conf --config.test_and_exit
+          done
+
+      - name: Live E2E Test (Elasticsearch + Kibana + Logstash Ex01/Ex02/Ex03)
+        run: |
+          docker compose -f ex_01/docker-compose.yml up -d
+
+          echo "Waiting for Kibana /api/status to become available..."
+          KIBANA_OK=0
+          for i in $(seq 1 60); do
+            STATUS=$(curl -sf http://localhost:5601/api/status || true)
+            if echo "$STATUS" | grep -q '"level":"available"'; then
+              echo "Kibana is AVAILABLE! Ex01 passed!"
+              KIBANA_OK=1
+              break
+            fi
+            sleep 3
+          done
+          test "$KIBANA_OK" = "1"
+
+          echo "Starting Logstash with ex_03/logstash.conf on ex_01 network..."
+          docker run -d --name logstash-test \
+            --network ex_01_default \
+            -p 5000:5000 \
+            -e XPACK_MONITORING_ENABLED=false \
+            -e LS_JAVA_OPTS="-Xms256m -Xmx512m" \
+            -v "${{ github.workspace }}/ex_03/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro" \
+            docker.elastic.co/logstash/logstash:7.17.0
+
+          echo "Waiting for Logstash TCP port 5000..."
+          LS_UP=0
+          for i in $(seq 1 45); do
+            if python3 -c 'import socket; s=socket.create_connection(("127.0.0.1", 5000), 2); s.close()' 2>/dev/null; then
+              echo "Logstash port 5000 is listening!"
+              LS_UP=1
+              break
+            fi
+            sleep 2
+          done
+          test "$LS_UP" = "1"
+
+          echo "Sending JSON log events for user-service and order-service via TCP 5000..."
+          python3 -c '
+          import socket
+          events = [
+              "{\"app_name\":\"user-service\",\"level\":\"INFO\",\"message\":\"User registered successfully\"}\n",
+              "{\"app_name\":\"order-service\",\"level\":\"INFO\",\"message\":\"Order created successfully\"}\n"
+          ]
+          with socket.create_connection(("127.0.0.1", 5000), 5) as s:
+              for e in events:
+                  s.sendall(e.encode("utf-8"))
+          print("Sent 2 JSON log events to Logstash TCP 5000.")
+          '
+
+          echo "Waiting for dynamic indices user-service-* and order-service-* in Elasticsearch..."
+          INDICES_OK=0
+          for i in $(seq 1 30); do
+            curl -sf -X POST "http://localhost:9200/_refresh" > /dev/null || true
+            CAT=$(curl -sf "http://localhost:9200/_cat/indices?v" || true)
+            if echo "$CAT" | grep -q "user-service-" && echo "$CAT" | grep -q "order-service-"; then
+              echo "=== Elasticsearch _cat/indices ==="
+              echo "$CAT"
+              INDICES_OK=1
+              break
+            fi
+            sleep 2
+          done
+          test "$INDICES_OK" = "1"
+
+          echo "=== Verify structured JSON document in user-service-* ==="
+          SEARCH_RES=$(curl -sf "http://localhost:9200/user-service-*/_search")
+          echo "$SEARCH_RES"
+          echo "$SEARCH_RES" | grep -q "User registered successfully"
+          echo "E2E ELK Verification PASSED!"
+
+      - name: Cleanup containers
+        if: always()
+        run: |
+          docker rm -f logstash-test 2>/dev/null || true
+          docker compose -f ex_01/docker-compose.yml down -v 2>/dev/null || true

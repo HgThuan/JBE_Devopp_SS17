@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <!-- Appender TCP gửi JSON log tới Logstash -->
+    <appender name="LOGSTASH" class="net.logstash.logback.appender.LogstashTcpSocketAppender">
+        <destination>logstash:5000</destination>
+        <reconnectionDelay>5 second</reconnectionDelay>
+        <keepAliveDuration>5 minutes</keepAliveDuration>
+        <ringBufferSize>16384</ringBufferSize>
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <customFields>{"app_name":"order-service","env":"production"}</customFields>
+        </encoder>
+    </appender>
+
+    <!-- Bọc LOGSTASH trong AsyncAppender để ghi log bất đồng bộ qua hàng đợi -->
+    <appender name="ASYNC_LOGSTASH" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <!-- neverBlock=true đảm bảo KHÔNG BAO GIỜ chặn luồng xử lý chính của Spring Boot khi queue đầy -->
+        <neverBlock>true</neverBlock>
+        <includeCallerData>false</includeCallerData>
+        <appender-ref ref="LOGSTASH" />
+    </appender>
+
+    <!-- Appender dự phòng ra Console để không mất dữ liệu khi Logstash nghẽn/down -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <customFields>{"app_name":"order-service","env":"production"}</customFields>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="ASYNC_LOGSTASH" />
+        <appender-ref ref="CONSOLE" />
+    </root>
+</configuration>
