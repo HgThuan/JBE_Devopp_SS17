@@ -22,6 +22,7 @@ services:
       - discovery.type=single-node
       - ES_JAVA_OPTS=-Xms512m -Xmx512m
       - xpack.security.enabled=false
+      - JDK_JAVA_OPTIONS=-XX:-UseContainerSupport
     ports:
       - "9200:9200"
     volumes:

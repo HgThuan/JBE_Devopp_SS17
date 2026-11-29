@@ -8,6 +8,8 @@ services:
       - discovery.type=single-node
       - ES_JAVA_OPTS=-Xms512m -Xmx512m
       - xpack.security.enabled=false
+      # Tránh lỗi JDK cgroup v2 NPE (CgroupV2Subsystem.getInstance) trên kernel Linux mới khi khởi động ES 7.17.0
+      - JDK_JAVA_OPTIONS=-XX:-UseContainerSupport
     ports:
       - "9200:9200"
     volumes:
