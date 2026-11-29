@@ -31,6 +31,7 @@ jobs:
 
       - name: Live E2E Test (Elasticsearch + Kibana + Logstash Ex01/Ex02/Ex03)
         run: |
+          sudo sysctl -w vm.max_map_count=262144
           docker compose -f ex_01/docker-compose.yml up -d
 
           echo "Waiting for Kibana /api/status to become available..."
@@ -100,6 +101,12 @@ jobs:
           echo "$SEARCH_RES"
           echo "$SEARCH_RES" | grep -q "User registered successfully"
           echo "E2E ELK Verification PASSED!"
+
+      - name: Print container logs on failure
+        if: failure()
+        run: |
+          docker compose -f ex_01/docker-compose.yml logs || true
+          docker logs logstash-test 2>/dev/null || true
 
       - name: Cleanup containers
         if: always()
