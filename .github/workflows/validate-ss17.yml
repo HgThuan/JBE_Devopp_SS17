@@ -72,11 +72,13 @@ jobs:
             -v "${{ github.workspace }}/ex_03/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro" \
             docker.elastic.co/logstash/logstash:7.17.0
 
-          echo "Waiting for Logstash TCP port 5000..."
+          echo "Waiting for Logstash TCP listener and pipeline to be ready..."
           LS_UP=0
           for i in $(seq 1 60); do
-            if python3 -c 'import socket; s=socket.create_connection(("127.0.0.1", 5000), 2); s.close()' 2>/dev/null; then
-              echo "Logstash port 5000 is listening!"
+            LS_LOGS=$(docker logs logstash-test 2>&1 || true)
+            if echo "$LS_LOGS" | grep -q "Starting tcp input listener" && echo "$LS_LOGS" | grep -q "Pipelines running"; then
+              echo "Logstash pipeline & TCP port 5000 are ready!"
+              sleep 2
               LS_UP=1
               break
             fi
@@ -128,6 +130,7 @@ jobs:
         if: failure()
         run: |
           docker compose -f ex_01/docker-compose.yml ps -a || true
+          curl -sf "http://localhost:9200/_cat/indices?v" || true
           docker compose -f ex_01/docker-compose.yml logs || true
           docker logs logstash-test 2>/dev/null || true
 
